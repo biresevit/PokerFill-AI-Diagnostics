@@ -89,6 +89,7 @@ class Data:
                 result.update(timezone=site['timezone'], schedules=schedules,
                               joins_paused=bool(site.get('joins_paused')), enabled=site['enabled'])
                 result['semantics'] = 'Ring counts confirmed seats; SNG/MTT count live registration commitments. MTT targets use per-tournament plans.'
+                result['lobby_health'] = lobby_health(db, sid)
             elif name == 'get_historical_ring_target':
                 result = historical_ring_target(db, store, s, sid, start, end)
             elif name == 'get_schedule_history':
@@ -113,6 +114,7 @@ class Data:
                     FROM scheduler.Site WHERE SiteId=%s''',sid)}
             elif name == 'get_machine_health':
                 result = db.rows('''SELECT a.MachineId,a.IsReady,a.IsEnabled,a.LastHeartbeatUtc,
+                    a.LobbyErrorCode,a.LobbyErrorSinceUtc,a.LobbyErrorUtc AS LobbyErrorReportedUtc,
                     COALESCE(v.PokerControllerVersion,a.ControllerVersion) AS ControllerVersion,a.MaxEntries,s.HeartbeatTimeoutSeconds,
                     t.SampledUtc,t.CpuPercent,t.MemoryPercent,t.ActiveEntries,
                     g.CurrentReleaseId,v.Label AS ReleaseLabel,g.AppsHealthy,g.Stage AS UpdaterStage,
@@ -128,6 +130,8 @@ class Data:
                     OUTER APPLY(SELECT TOP(1) SampledUtc,CpuPercent,MemoryPercent,ActiveEntries
                         FROM scheduler.MachineTelemetry t WHERE t.SiteId=a.SiteId AND t.MachineId=a.MachineId
                         ORDER BY SampledUtc DESC) t WHERE a.SiteId=%s AND m.IsActive=1 ORDER BY a.MachineId''', sid)
+                for row in result:
+                    row['LobbyScanCause'] = lobby_cause(row.get('LobbyErrorCode'))[1] if row.get('LobbyErrorCode') else None
             elif name == 'get_lobby_snapshot':
                 result = db.rows('''SELECT TOP(100) TableId,TableName,TableType,GameType,IsOpen,
                     BigBlind,MinBuyIn,MaxBuyIn,CurrencyCode,MaxSeats,OccupiedSeats,ObservedUtc,
@@ -261,6 +265,56 @@ PLATFORM_CODE = re.compile(r'(?:^|[\s:])([A-Z][A-Z0-9_]{2,39})$')
 def platform_code(tail):
     match = PLATFORM_CODE.search(tail or '')
     return match.group(1) if match else None
+
+
+# Seat confirmation needs a lobby snapshot under 180 s old; scans run about every 15-85 s.
+LOBBY_STALE_SECONDS = 300
+LOBBY_EFFECT = ('Ring seats are confirmed only from a fresh lobby snapshot, so while it lasts confirmed ring entries read 0 '
+                'or low even though bots keep playing, and the scheduler joins no new tables.')
+
+
+def lobby_cause(code):
+    """(category, meaning) of a PC-reported lobby scan error code (the platform's code or the exception class)."""
+    c = str(code or '').upper()
+    if c.startswith('API_KEY') or c in ('INVALID_API_KEY', 'HTTP_401', 'HTTP_403', 'UNAUTHORIZED', 'FORBIDDEN', 'ORIGIN_NOT_ALLOWED'):
+        what = 'has expired' if c == 'API_KEY_EXPIRED' else 'or allowed origin is rejected'
+        return ('credential', f"The casino's client API key for this site {what} ({code}). Customer-correctable: "
+                'the casino must issue a new key for the site settings.')
+    if 'RATE_LIMIT' in c or c == 'HTTP_429':
+        return ('rate_limit', f'The casino is rate-limiting lobby requests ({code}).')
+    if 'MAINTENANCE' in c:
+        return ('platform', f'The casino reports maintenance ({code}).')
+    if c in ('SCAN_TIMEOUT', 'TIMEOUT', 'TIMEOUTERROR', 'NETWORK', 'CONNECTIONERROR', 'NO_ANSWER'):
+        return ('unavailable', f'The casino lobby does not answer ({code}).')
+    return ('refused', f'The casino refuses the lobby listing ({code}).')
+
+
+def lobby_health(db, site_id):
+    """Whether the lobby is fresh and, when not, the cause the online PCs report. Needs no log collection."""
+    snap = db.one('''SELECT MAX(FullSnapshotUtc) AS LastSnapshotUtc,
+        DATEDIFF(second,MAX(FullSnapshotUtc),SYSUTCDATETIME()) AS AgeSeconds FROM scheduler.LobbyTable WHERE SiteId=%s''', site_id)
+    online = db.rows('''SELECT MachineId,LobbyErrorCode,LobbyErrorSinceUtc,LobbyErrorUtc FROM scheduler.MachineAssignment
+        WHERE SiteId=%s AND IsEnabled=1 AND IsReady=1 AND LastHeartbeatUtc>=DATEADD(second,-180,SYSUTCDATETIME())''', site_id)
+    recent = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(seconds=180)
+    reports = [dict(MachineId=m['MachineId'], Code=m['LobbyErrorCode'], FailingSinceUtc=m['LobbyErrorSinceUtc'],
+                    LastReportedUtc=m['LobbyErrorUtc'], Category=lobby_cause(m['LobbyErrorCode'])[0],
+                    Meaning=lobby_cause(m['LobbyErrorCode'])[1])
+               for m in online if m['LobbyErrorCode'] and m['LobbyErrorUtc'] and m['LobbyErrorUtc'] >= recent]
+    age = snap['AgeSeconds'] if snap else None
+    stale = age is None or age > LOBBY_STALE_SECONDS
+    if reports:
+        conclusion = (f'Lobby scans are failing on {len(reports)} online PC(s): '
+                      + '; '.join(dict.fromkeys(r['Meaning'] for r in reports)) + ' ' + LOBBY_EFFECT)
+    elif stale and online:
+        conclusion = (f'The lobby is stale although {len(online)} enabled PC(s) are online and none reports a cause '
+                      '(an older PC version does not report one). ' + LOBBY_EFFECT
+                      + ' Check get_worker_log_signals for lobby_scan_skipped and lobby_credential_rejected events.')
+    elif stale:
+        conclusion = 'The lobby is stale and no enabled PC is online to scan it.'
+    else:
+        conclusion = 'The lobby is fresh; lobby scanning does not explain a current shortfall.'
+    return dict(LastSnapshotUtc=snap['LastSnapshotUtc'] if snap else None, AgeSeconds=age, Stale=stale,
+                OnlineEnabledPcs=len(online), Reports=reports, Conclusion=conclusion)
 
 
 def historical_ring_target(db, store, scope, site_id, start, end):

@@ -88,6 +88,11 @@ UNKNOWN_TABLE/TABLE_CLOSED on many tables within minutes while the worker keeps 
 closed its tables (maintenance or restart): a platform-side interruption, not a worker or schedule fault. Then
 NOT_AT_TABLE on leaves means the bot was already removed. lobby_observer_timeout means the platform lobby did
 not answer an observer account in time; it is a symptom of platform unavailability unless the worker also stalled.
+For ring shortfalls, read lobby_health in get_schedule_compliance first. Confirmed ring seats need a fresh lobby,
+so a stale lobby alone makes confirmed ring entries read 0 or low while bots keep playing and joins stop. When
+lobby_health Reports (or LobbyErrorCode in get_machine_health, or lobby_credential_rejected in logs) show
+API_KEY_EXPIRED, another API_KEY_* code, HTTP_401 or HTTP_403, conclude the casino rejected the site's client API key:
+a confirmed, customer-correctable cause (the casino must issue a new key), not a worker, schedule or funding fault.
 Unknown PC-local clock offsets must not be silently treated as UTC or the casino timezone.
 Investigate the requested period using bounded tools. Do not claim a full historical audit from current state.
 Stay within the question, and produce a concise diagnosis with limitations.'''

@@ -2,6 +2,7 @@ import io
 import json
 import sys
 import zipfile
+from collections import Counter
 from pathlib import Path
 import pytest
 
@@ -269,3 +270,17 @@ def test_platform_maintenance_and_lobby_timeouts_are_named_events():
     maintenance=next(e for e in result['events'] if e['code']=='platform_maintenance')
     assert maintenance['timestamp_reported']=='2026-11-25 02:30:03,068' and maintenance['site_attribution']=='tagged'
     assert 'secret_' not in json.dumps(result) and '5a84c7ac' not in json.dumps(result)
+
+
+def test_a_rejected_client_api_key_is_a_named_lobby_event():
+    out=io.BytesIO()
+    with zipfile.ZipFile(out,'w') as z:
+        z.writestr('manifest.json',json.dumps(dict(site_id=1006,machine_id=1030)))
+        z.writestr('controller/run/worker.log',
+            '2026-11-28 12:37:15,267 WARNING [site 1006] Lobby observer failed for secret_observer: BluffPokerError API_KEY_EXPIRED 401\n'
+            '2026-11-28 12:37:17,466 WARNING [site 1006] Lobby scan skipped this round, no observer could list the lobby: BluffPokerError API_KEY_EXPIRED\n'
+            '2026-11-28 12:38:00,000 WARNING [site 1006] Lobby observer failed for secret_observer: BluffPokerError RATE_LIMIT_EXCEEDED 429\n'
+            '2026-11-28 12:39:00,000 WARNING [site 1006] Lobby observer failed for secret_observer: TimeoutError  \n')
+    codes=Counter(e['code'] for e in summarize(out.getvalue(),1006,1030,topic='connectivity')['events'])
+    assert codes['lobby_credential_rejected']==2 and codes['lobby_rate_limited']==1 and codes['lobby_scan_skipped']==1
+    assert codes['lobby_observer_timeout']==1

@@ -26,6 +26,10 @@ EVENTS = {
  'platform_not_at_table': r'\bNOT_AT_TABLE\b',
  'lobby_observer_timeout': r'Lobby observer failed for \S+: TimeoutError',
  'lobby_scan_skipped': r'Lobby scan skipped this round',
+ # Workers log the platform code since 2026-11-28 (site 1006: API_KEY_EXPIRED 401 hid behind the class name).
+ 'lobby_credential_rejected': r'(?:Lobby observer failed for \S+|no observer could list the lobby): BluffPokerError '
+                              r'(?:API_KEY_\w+|INVALID_API_KEY|HTTP_40[13]|UNAUTHORIZED|FORBIDDEN|ORIGIN_NOT_ALLOWED)\b',
+ 'lobby_rate_limited': r'(?:Lobby observer failed for \S+|no observer could list the lobby): \w+ (?:RATE_LIMIT\w*|HTTP_429)\b',
  'worker_started': r'Playing poker site \d+ on machine \d+',
  'heartbeat_timeout': r'No heartbeat reached the database for \d+',
  'database_retry': r'Temporary SQL failure',
@@ -80,7 +84,7 @@ EVENT_MARKERS = (
     'lobby observer failed', 'lobby scan skipped',
 )
 PLATFORM_EVENTS=('table_closed_response','platform_maintenance','platform_unknown_table','platform_not_at_table',
-                 'lobby_observer_timeout','lobby_scan_skipped')
+                 'lobby_observer_timeout','lobby_scan_skipped','lobby_credential_rejected','lobby_rate_limited')
 LOG_MARKERS = tuple(code.lower() for code in (*SIGNALS, *ERROR_TYPES)) + EVENT_MARKERS
 SITE_TAG = re.compile(r'\[site (\d+)\]')
 NAMED_SITE = re.compile(r'(?:Poker site|Playing poker site) (\d+) (?:stopped|on machine|was taken off)')
