@@ -1,0 +1,8 @@
+*
+!requirements.txt
+!startup.sh
+!src
+!web
+!vendor
+**/__pycache__
+**/*.egg-info
