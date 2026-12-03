@@ -11,7 +11,7 @@
   <img src="https://img.shields.io/badge/Azure-hosted-0078D4?logo=microsoftazure&logoColor=white" alt="Hosted on Azure">
 </p>
 
-<p align="center"><a href="https://pokerfill-ai-diagnostics.azurewebsites.net/demo"><strong>Explore the interactive demo ↗</strong></a> · <a href="#architecture">Architecture</a> · <a href="#run-locally">Run locally</a> · <a href="docs/deployment.md">Azure deployment</a></p>
+<p align="center"><a href="https://pokerfill-ai-diagnostics.bluebeach-8b0f0f1e.westeurope.azurecontainerapps.io/demo"><strong>Explore the interactive demo ↗</strong></a> · <a href="#architecture">Architecture</a> · <a href="#run-locally">Run locally</a> · <a href="docs/deployment.md">Azure deployment</a></p>
 
 > **Permitted use:** Associated poker bots are for research, practice in the [poker simulator](https://github.com/biresevit/simulator-portfolio), and authorized poker-client load or resilience testing. Do not run bots on real-money tables without disclosing their use to human players. This project provides operational diagnosis and does not play poker.
 
@@ -122,11 +122,11 @@ Tests cover scope isolation, fixed SQL reads, conversation ownership and branchi
 
 ## Deploy to Azure
 
-The production service is hosted on **Azure App Service for Linux**. A small single-instance plan keeps the queue available; Azure SQL stores history, and managed identity reads the diagnostic blob container. Model credentials and the broker token remain in Azure application settings. The public demo does not carry either credential.
+The production service runs as a Docker image on **Azure Container Apps**. It scales to zero when unused, so the first request after a quiet period waits for it to start, and to one replica at most because its queue is in memory. Azure SQL stores history, and managed identity reads the diagnostic blob container. Model credentials and the broker token remain in Container Apps secrets. The public demo does not carry either credential.
 
-[Deployment instructions](docs/deployment.md) cover provisioning, SQL permissions, environment settings, deployment packages, identity and history migration. The repository includes a manually triggered deployment workflow using GitHub OIDC, with no Azure password stored in GitHub.
+[Deployment instructions](docs/deployment.md) cover provisioning, SQL permissions, environment settings, the image, identity and history migration. Every push to `main` builds and tests the image; a manually triggered workflow deploys it using GitHub OIDC, with no Azure password stored in GitHub.
 
-Hosting is separate from model usage. The Linux B1 plan is approximately **US$13/month** at published baseline pricing; region, currency and subscription pricing can differ. Model charges depend on the chosen model and evidence size, and usage is recorded per answer. [Azure pricing](https://azure.microsoft.com/en-us/pricing/details/app-service/linux/)
+Hosting is separate from model usage. Occasional use fits the monthly free allowance of Container Apps, so hosting costs about **US$0**; region, currency and subscription pricing can differ. Model charges depend on the chosen model and evidence size, and usage is recorded per answer. [Azure pricing](https://azure.microsoft.com/en-us/pricing/details/container-apps/)
 
 ## Project layout
 

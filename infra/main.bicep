@@ -46,7 +46,7 @@ resource app 'Microsoft.App/containerApps@2025-01-01' = {
         {
           name: 'app'
           image: image
-          resources: { cpu: json('0.5'), memory: '1Gi' }
+          resources: { cpu: 1, memory: '2Gi' }
           env: [
             { name: 'POKERFILL_BACKOFFICE_API', value: 'vendor/api' }
             { name: 'POKERFILL_HISTORY_BACKEND', value: 'azure-sql' }

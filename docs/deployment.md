@@ -1,14 +1,14 @@
 # Azure deployment
 
-The live service uses Azure App Service for Linux, one Python process and Azure SQL history. The public `/demo` route is a synthetic interface; private investigation endpoints require the server broker's bearer token before request-body validation. HTTPS is required in production.
+The live service runs a Docker image on Azure Container Apps, with one Python process and Azure SQL history. The public `/demo` route is a synthetic interface; private investigation endpoints require the server broker's bearer token before request-body validation. HTTPS is required in production.
 
 ## Provision
 
-The `infra` templates describe the App Service plan, Python app, runtime settings, system-assigned identity and a container-scoped Blob Data Reader assignment. Supply existing database and diagnostic-storage resources. The SQL runtime account must be created separately by a database administrator; no administrator credential is used by the service.
+The `infra` templates describe the Container Apps environment, app, secrets, system-assigned identity, a container-scoped Blob Data Reader assignment and the GitHub identity's right to update the app. Supply existing database and diagnostic-storage resources. The SQL runtime account must be created separately by a database administrator; no administrator credential is used by the service.
 
 Apply [the history schema](../sql/001_history.sql) once. Apply [the ring schedule history view](../sql/002_ring_schedule_history.sql) and grant the diagnostics runtime principal SELECT on that view for historical ring targets. Grant the runtime account CRUD on `diagnostics.Investigation` and SELECT only on the operational tables/views required by the integration. The adapter enforces fixed SELECTs independently of those database permissions. Never grant operational writes or DDL to the runtime account.
 
-Configure these values in Azure application settings, using protected deployment parameters or Azure's settings interface:
+The template sets these environment variables, the secret ones from Container Apps secrets:
 
 | Setting | Purpose |
 |---|---|
@@ -21,22 +21,20 @@ Configure these values in Azure application settings, using protected deployment
 | `BACKOFFICE_SQL_USER`, `BACKOFFICE_SQL_PASSWORD` | Restricted runtime account |
 | `POKERFILL_LOG_STORAGE_URL` | Blob account URL, with no key or SAS query |
 | `POKERFILL_DIAGNOSTICS_COLLECT_LOGS=1` | Wait for broker-requested log collections |
-| `SCM_DO_BUILD_DURING_DEPLOYMENT=true` | Install Python dependencies using Oryx |
 
-The startup command is `bash startup.sh`. It sets source paths and starts exactly one Uvicorn worker. Grant the app's managed identity **Storage Blob Data Reader** on the `machine-diagnostics` container, not the whole subscription. Cloud log reads then require no storage account key.
+The image runs `startup.sh`, which sets source paths and starts exactly one Uvicorn worker. Grant the app's managed identity **Storage Blob Data Reader** on the `machine-diagnostics` container, not the whole subscription. Cloud log reads then require no storage account key.
 
 ## Package and release
 
 ```bash
-python scripts/vendor_backoffice.py
-python scripts/deploy_azure.py --group YOUR_GROUP --app YOUR_APP
+python scripts/deploy_azure.py --group YOUR_GROUP --app YOUR_APP --image ghcr.io/biresevit/pokerfill-ai-diagnostics:COMMIT
 ```
 
-The helper packages reviewed source, submits an asynchronous deployment and waits for `/health` to serve the expected Git revision. This avoids mistaking a deployment-request gateway timeout for a failed background build. It requires a logged-in Azure CLI; on Windows, `AZURE_CLI_PYTHON` can point to a Python environment containing `azure.cli` if `az` is not on PATH.
+Every push to `main` builds, tests and publishes the image for that commit. The helper deploys one and waits for `/health` to serve the expected Git revision. It requires a logged-in Azure CLI; on Windows, `AZURE_CLI_PYTHON` can point to a Python environment containing `azure.cli` if `az` is not on PATH.
 
-The package uses an explicit source allowlist. It excludes `.env` files, local databases, credentials, operator artifacts and screenshots. Oryx installs `requirements.txt`; the web assets and verified integration helpers are included. Do not deploy from a dirty checkout containing unreviewed source changes.
+`.dockerignore` is an explicit source allowlist: `.env` files, local databases, credentials, operator artifacts and screenshots never reach the image. The web assets and verified integration helpers are included.
 
-The manually triggered **Deploy Azure** workflow uses GitHub OIDC. Configure these repository/environment variables, with a federated identity restricted to this repository's `production` environment:
+A manual run of the **Deploy Azure** workflow also deploys the image. It uses GitHub OIDC. Configure these repository/environment variables, with a federated identity restricted to this repository's `production` environment:
 
 - `AZURE_CLIENT_ID`
 - `AZURE_TENANT_ID`
@@ -44,7 +42,7 @@ The manually triggered **Deploy Azure** workflow uses GitHub OIDC. Configure the
 - `AZURE_RESOURCE_GROUP`
 - `AZURE_APP_NAME`
 
-Assign the deployment identity Website Contributor on the target web app. The workflow runs only from `main`. It does not set or print application secrets, and Azure credentials are not stored in GitHub.
+The template lets the deployment identity (`deployPrincipalId`) update only this app. The workflow runs only from `main`. It does not set or print application secrets, and Azure credentials are not stored in GitHub.
 
 ## Connect Backoffice
 
@@ -68,4 +66,4 @@ Keep the backup private. Do not include it in a deployment ZIP, image, Git commi
 6. Log tools can read scoped archives through the app's managed identity and report coverage gaps.
 7. Restart the app while idle and verify that completed history remains in Azure SQL.
 
-History is durable, but in-flight work is not resumed after a restart. Do not scale to multiple replicas without adding distributed job coordination. If a release fails, redeploy the previous reviewed source ZIP; no operational database migration or poker-worker restart is required for an agent-only release.
+History is durable, but in-flight work is not resumed after a restart. Do not scale to multiple replicas without adding distributed job coordination. If a release fails, redeploy the previous image; no operational database migration or poker-worker restart is required for an agent-only release.

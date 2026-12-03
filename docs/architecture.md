@@ -47,7 +47,7 @@ New collectors record the PC IANA timezone. Worker timestamps can then be conver
 - Ninety-day thread retention based on last activity. Service restarts mark interrupted jobs failed.
 - Provider quota, throttling and authentication failures have distinct safe messages. Provider bodies and credentials are not returned.
 
-The Azure deployment uses one App Service instance and one Uvicorn worker. Its queue is in memory; Azure SQL makes history durable but does not turn the queue into a distributed job system. Deploy when investigations are idle. Scaling to multiple replicas would require distributed job ownership, coordination of limits and a restart-safe queue.
+The Azure deployment uses at most one Container Apps replica with one Uvicorn worker. It scales to zero ten minutes after the last request, longer than an investigation can take. Its queue is in memory; Azure SQL makes history durable but does not turn the queue into a distributed job system. Deploy when investigations are idle. Scaling to multiple replicas would require distributed job ownership, coordination of limits and a restart-safe queue.
 
 The live adapter uses pinned Backoffice domain helpers, checked against a file-hash manifest. Updating that integration is an explicit source change, not an automatic pull of mutable upstream code.
 
